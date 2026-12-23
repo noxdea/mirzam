@@ -20,16 +20,20 @@ module Mirzam
   Source = Data.define(:title, :author, :date, :tags, :description, :accent, :template, :logo, :avatar) do
     def self.from(hash)
       raise Error, "metadata must be a mapping" unless hash.is_a?(Hash)
-      values = hash.transform_keys(&:to_sym)
-      ogp = values[:ogp].is_a?(Hash) ? values[:ogp].transform_keys(&:to_sym) : {}
-      new(title: values.fetch(:title).to_s, author: values[:author]&.to_s,
-        date: values[:date]&.to_s, tags: Array(values[:tags]).map(&:to_s),
-        description: values[:description]&.to_s, accent: values[:accent] || ogp[:accent],
-        template: (values[:template] || ogp[:template])&.to_sym,
-        logo: (values[:logo] || ogp[:logo])&.to_s, avatar: (values[:avatar] || ogp[:avatar])&.to_s)
-    rescue KeyError
-      raise Error, "front matter requires title"
+      values = hash.transform_keys { |key| key.to_s.to_sym }
+      ogp = values[:ogp].is_a?(Hash) ? values[:ogp].transform_keys { |key| key.to_s.to_sym } : {}
+      title = text(values[:title]).to_s.strip
+      raise Error, "front matter requires title" if title.empty?
+      new(title: title, author: text(values[:author]),
+        date: text(values[:date]), tags: Array(values[:tags]).map { |tag| text(tag) },
+        description: text(values[:description]), accent: text(values[:accent] || ogp[:accent]),
+        template: text(values[:template] || ogp[:template])&.to_sym,
+        logo: text(values[:logo] || ogp[:logo]), avatar: text(values[:avatar] || ogp[:avatar]))
     end
+
+    # Numbers and dates convert to US-ASCII strings, which Zaniah refuses to lay out.
+    def self.text(value) = value&.to_s&.encode(Encoding::UTF_8)
+    private_class_method :text
   end
 
   module FrontMatter
@@ -37,13 +41,15 @@ module Mirzam
 
     def parse(text)
       text = text.to_s.delete_prefix("\uFEFF")
-      return Source.from(title: text.to_s) unless text.start_with?("---")
+      raise Error, "input must be UTF-8" unless text.encoding == Encoding::UTF_8 && text.valid_encoding?
+      return Source.from(title: heading(text) || text) unless text.start_with?("---")
       closing = text.match(/^---\s*$\n?/, 3)
       raise Error, "front matter is not closed" unless closing
       header = text[4...closing.begin(0)]
       values = YAML.safe_load(header, permitted_classes: [Date, Time], aliases: false) || {}
       raise Error, "front matter must be a mapping" unless values.is_a?(Hash)
-      Source.from(values)
+      title = heading(text[closing.end(0)..]) unless values.key?("title")
+      Source.from(title ? values.merge("title" => title) : values)
     rescue Psych::Exception => error
       line = error.respond_to?(:line) ? error.line : nil
       raise Error, "invalid front matter#{line ? " at line #{line}" : ""}: #{error.message}"
@@ -54,6 +60,9 @@ module Mirzam
     rescue Errno::ENOENT
       raise Error, "input file not found: #{path}"
     end
+
+    def heading(body) = body[/^\#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*\r?$/, 1]
+    private_class_method :heading
   end
 
   module Input

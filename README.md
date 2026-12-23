@@ -79,7 +79,7 @@ mirzam render --input article.json --out article.png
 
 | Key | Required | Description |
 |---|---|---|
-| `title` | yes | Main image heading |
+| `title` | yes | Main image heading. A Markdown file without one uses its first heading |
 | `author` | no | Author or publication name |
 | `date` | no | Display date |
 | `tags` | no | Labels rendered below the title |

@@ -115,4 +115,17 @@ RSpec.describe Mirzam do
     end
   end
 
+  it "falls back to the first heading for the title" do
+    expect(Mirzam::FrontMatter.parse("---\r\nauthor: me\r\n---\r\ntext\r\n\r\n## From heading ##\r\n").title).to eq("From heading")
+    expect(Mirzam::FrontMatter.parse("# Only heading\n\nbody").title).to eq("Only heading")
+    expect { Mirzam::FrontMatter.parse("---\ntitle:\n---\n# Heading") }.to raise_error(Mirzam::Error, /requires title/)
+  end
+
+  it "accepts non-string keys and values and rejects invalid UTF-8" do
+    source = Mirzam::FrontMatter.parse("---\n1: x\ntitle: 2026\ntags: 7\n---\n")
+    expect([source.title, source.tags]).to eq(["2026", ["7"]])
+    expect(Mirzam::Renderer.new.render(source)).to start_with("\x89PNG".b)
+    expect { Mirzam::FrontMatter.parse("---\ntitle: \xff\n---\n") }.to raise_error(Mirzam::Error, /UTF-8/)
+  end
+
 end
