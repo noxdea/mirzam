@@ -9,10 +9,6 @@ require "pathname"
 require "yaml"
 require "zlib"
 require "zaniah"
-begin
-  require "auva"
-rescue LoadError
-end
 require_relative "mirzam/version"
 
 module Mirzam
@@ -236,20 +232,30 @@ module Mirzam
     end
 
     def render(paths, out_dir:, force: false)
+      destinations = paths.sort.uniq.group_by { |path| File.join(out_dir, "#{File.basename(path, ".*")}.png") }
+      destinations.each do |destination, sources|
+        raise Error, "#{sources.join(" and ")} would both write #{destination}; use separate output directories" if sources.length > 1
+      end
       FileUtils.mkdir_p(out_dir)
-      paths.sort.filter_map do |path|
+      destinations.filter_map do |destination, (path)|
         source = Input.read(path)
-        destination = File.join(out_dir, "#{File.basename(path, ".*")}.png")
-        template_path = @template.to_s
-        template_signature = File.file?(template_path) ? File.binread(template_path) : @template.to_s
-        signature = Digest::SHA256.hexdigest(File.binread(path) + template_signature + @renderer.cache_key)
+        template = source.template || @template
+        signature = signature(path, source, template)
         state_path = "#{destination}.json"
         next if !force && File.file?(destination) && File.file?(state_path) && File.read(state_path).include?(signature)
-        png = @renderer.render(source, template: Templates.resolve(source.template || @template))
+        png = @renderer.render(source, template: Templates.resolve(template, theme: @renderer.theme))
         File.binwrite(destination, png)
         File.write(state_path, "{\"sha256\":\"#{signature}\"}\n")
         destination
       end
+    end
+
+    private
+
+    # Everything that decides the pixels: the input, the files it refers to, and this version of Mirzam.
+    def signature(path, source, template)
+      files = [path, template.to_s, source.logo, source.avatar].map { |file| file && File.file?(file) ? Digest::SHA256.file(file).hexdigest : file.to_s }
+      Digest::SHA256.hexdigest([VERSION, *files, @renderer.cache_key].join("\0"))
     end
   end
 
@@ -257,11 +263,17 @@ module Mirzam
 
   def theme(value)
     return value if value.respond_to?(:colors)
-    return Auva.load(value) if defined?(Auva) && File.file?(value.to_s)
-    return Auva.builtin(value) if defined?(Auva)
-    Zaniah::Theme.public_send(value.to_s)
-  rescue NoMethodError
-    raise Error, "unknown theme: #{value}"
+    return Zaniah::Theme.public_send(value) if %w[dark light high_contrast].include?(value.to_s)
+    begin
+      require "auva"
+    rescue LoadError
+      raise Error, File.file?(value.to_s) ? "theme files need the auva gem: #{value}" : "unknown theme: #{value}"
+    end
+    File.file?(value.to_s) ? Auva.load(value) : Auva.builtin(value)
+  rescue Error
+    raise
+  rescue StandardError => error
+    raise Error, "invalid theme #{value}: #{error.message}"
   end
 
   def render(title:, author: nil, date: nil, tags: [], description: nil, accent: nil, logo: nil, avatar: nil,

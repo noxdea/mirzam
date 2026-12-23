@@ -103,6 +103,10 @@ Mirzam writes a JSON sidecar beside each PNG and skips unchanged files. Use
 mirzam batch "content/posts/**/*.md" --out-dir public/ogp --force
 ```
 
+The sidecar covers the input, its logo, avatar, and template files, the rendering
+options, and the Mirzam version. PNGs take the input's file name, so two inputs
+with the same name need separate output directories.
+
 Useful options include `--template`, `--theme`, `--size WIDTHxHEIGHT`, and
 `--font-dir`. Characters missing from the bundled font come from the fonts
 installed on the machine. To get the same image everywhere, pass a directory of
