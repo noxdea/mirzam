@@ -104,7 +104,9 @@ mirzam batch "content/posts/**/*.md" --out-dir public/ogp --force
 ```
 
 Useful options include `--template`, `--theme`, `--size WIDTHxHEIGHT`, and
-`--font-dir`.
+`--font-dir`. Characters missing from the bundled font come from the fonts
+installed on the machine. To get the same image everywhere, pass a directory of
+fonts with `--font-dir`; Mirzam then uses no others.
 
 ## GitHub Action
 

@@ -4,6 +4,9 @@ module Mirzam
   class Error < StandardError
   end
   class Renderer
+    attr_reader theme: untyped
+    attr_reader width: Integer
+    attr_reader height: Integer
     def render: (untyped source, ?template: untyped) -> String
   end
 end

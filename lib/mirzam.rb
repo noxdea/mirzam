@@ -80,7 +80,7 @@ module Mirzam
   end
 
   module Sizing
-    SIZES = [64, 56, 48, 42, 36].freeze
+    SIZES = [64, 56, 48, 42, 36, 28, 20].freeze
     module_function
 
     def fit_size(text, max_width:, max_height:, typesetter: nil)
@@ -100,22 +100,33 @@ module Mirzam
 
       def initialize(theme: Zaniah::Theme.dark, accent: nil)
         @theme = theme
-        @accent = accent ? Zaniah::Color.parse(accent) : theme.colors.accent
+        @accent = accent ? parse_color(accent) : theme.colors.accent
       end
 
       def call(source, renderer)
-        size = renderer.fit_size(source.title, max_width: SIZE[0] - PADDING * 2, max_height: 300)
+        accent = source.accent ? parse_color(source.accent) : @accent
         root = Zaniah::Div.new.flex_col.p(PADDING).gap(20).bg(@theme.colors.background)
           .child(brand(source))
-          .child(Zaniah::Text.new(source.author ? "#{source.author} · #{source.date}" : "",
-            size: 20, color: @accent))
-          .child(Zaniah::Text.new(source.title, size: size, color: @theme.colors.text))
+          .child(Zaniah::Text.new([source.author, source.date].compact.join(" · "), size: 20, color: accent))
+          .child(title(source, renderer, 300))
           .child(Zaniah::Text.new(source.tags.empty? ? "" : source.tags.map { |tag| "##{tag}" }.join("  "),
             size: 18, color: @theme.colors.text_muted))
         root
       end
 
       private
+
+      # The height is what the title may take of a standard image; other sizes scale it.
+      def title(source, renderer, height)
+        size = renderer.fit_size(source.title, max_width: renderer.width - PADDING * 2, max_height: renderer.height * height / SIZE[1])
+        Zaniah::Text.new(source.title, size: size, color: @theme.colors.text, wrap: :word, kinsoku: :hanging)
+      end
+
+      def parse_color(value)
+        Zaniah::Color.parse(value)
+      rescue ArgumentError => error
+        raise Error, "invalid accent #{value.inspect}: #{error.message}"
+      end
 
       def brand(source)
         path = source.avatar || source.logo
@@ -128,16 +139,14 @@ module Mirzam
 
     class Minimal < Default
       def call(source, renderer)
-        size = renderer.fit_size(source.title, max_width: 1056, max_height: 420)
-        Zaniah::Div.new.flex_col.justify_center.p(72).bg(@theme.colors.background)
-          .child(Zaniah::Text.new(source.title, size: size, color: @theme.colors.text))
+        Zaniah::Div.new.flex_col.justify_center.p(PADDING).bg(@theme.colors.background)
+          .child(title(source, renderer, 420))
       end
     end
 
     class Feature < Default
       def call(source, renderer)
-        Default.new(theme: @theme, accent: source.accent || @accent).call(source, renderer)
-          .child(Zaniah::Text.new(source.description.to_s, size: 16, color: @theme.colors.text_muted))
+        super.child(Zaniah::Text.new(source.description.to_s, size: 16, color: @theme.colors.text_muted, wrap: :word))
       end
     end
 
@@ -163,14 +172,18 @@ module Mirzam
     SIZE = [1200, 630].freeze
     FONTS = Dir[File.expand_path("../assets/fonts/*.{ttf,otf}", __dir__)].freeze
 
-    attr_reader :typesetter
+    attr_reader :theme, :width, :height, :typesetter
 
     def initialize(theme: Zaniah::Theme.dark, width: SIZE[0], height: SIZE[1], font_dir: nil)
       @theme, @width, @height, @font_dir = theme, width, height, font_dir
-      @font_db = Zaniah::TextSystem::FontDB.new(paths: font_dir ? Array(font_dir) : FONTS)
-      @font = @font_db.find(family: theme.typography.font_sans)
+      fonts = Zaniah::TextSystem::FontDB.new(paths: font_dir ? font_files(font_dir) : FONTS)
+      @font = fonts.find(family: theme.typography.font_sans)
+      # Installed fonts only supply the characters that the bundled font lacks.
+      @font_db = font_dir ? fonts : Zaniah::TextSystem::FontDB.new
       @text_system = Zaniah::TextSystem::Renderer.new(font: @font, font_db: @font_db)
       @typesetter = Zaniah::TextSystem::Typesetter.new(font: @font, font_db: @font_db)
+    rescue Error
+      raise
     rescue StandardError
       @font_db = @font = @text_system = @typesetter = nil
     end
@@ -195,6 +208,16 @@ module Mirzam
       Zaniah::PNG.encode(device.width.to_i, device.height.to_i, device.pixels)
     ensure
       window&.close
+    end
+
+    private
+
+    def font_files(paths)
+      files = Array(paths).flat_map do |path|
+        File.directory?(path) ? Dir.glob("**/*.{ttf,otf,ttc,otc}", File::FNM_CASEFOLD, base: path).sort.map { |file| File.join(path, file) } : [path]
+      end
+      raise Error, "no fonts found in #{Array(paths).join(", ")}" unless files.any? { |file| File.file?(file) }
+      files
     end
   end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "tempfile"
+require "stringio"
 require "fileutils"
 
 RSpec.describe Mirzam do
@@ -66,4 +67,52 @@ RSpec.describe Mirzam do
   ensure
     file&.unlink
   end
+
+  def cli(*arguments)
+    out, err = StringIO.new, StringIO.new
+    [Mirzam::CLI.run(arguments, out: out, err: err), err.string]
+  end
+
+  def pixels(png)
+    width, height, rgba = Zaniah::PNG.decode(png)
+    [width, height, rgba.unpack("N*").each_slice(width).to_a]
+  end
+
+  # The bounding box of everything that differs from the background, as [left, top, right, bottom].
+  def ink(png)
+    _width, _height, rows = pixels(png)
+    background = rows.first.first
+    marked = rows.each_with_index.select { |row, _y| row.any? { |pixel| pixel != background } }
+    columns = marked.flat_map { |row, _y| [row.index { |pixel| pixel != background }, row.rindex { |pixel| pixel != background }] }
+    [columns.min, marked.first.last, columns.max, marked.last.last]
+  end
+
+  it "wraps long titles inside the padding at any size" do
+    title = "A title that is far too long to fit on one line of an image and has to wrap several times"
+    [[1200, 630], [600, 315]].each do |width, height|
+      %i[default minimal].each do |template|
+        left, top, right, bottom = ink(Mirzam.render(title: title, template: template, width: width, height: height))
+        expect([left, top]).to all(be >= 70)
+        expect(right).to be <= width - 70
+        expect(bottom).to be <= height - 60
+        expect(bottom - top).to be > 50
+      end
+    end
+  end
+
+  it "applies the accent in the default template and omits an empty separator" do
+    accented = pixels(Mirzam.render(title: "T", author: "me", accent: "#ff0000")).last.flatten
+    expect(accented).to include(0xff0000ff)
+    expect(Mirzam.render(title: "T", author: "me")).to eq(Mirzam.render(title: "T", date: "me"))
+    expect { Mirzam.render(title: "T", accent: "red-ish") }.to raise_error(Mirzam::Error, /invalid accent "red-ish"/)
+  end
+
+  it "loads fonts from a directory and rejects one without fonts" do
+    Dir.mktmpdir do |dir|
+      expect { Mirzam.render(title: "T", font_dir: dir) }.to raise_error(Mirzam::Error, /no fonts found/)
+      FileUtils.cp(Mirzam::Renderer::FONTS.first, dir)
+      expect(Mirzam.render(title: "T", font_dir: dir)).to eq(Mirzam.render(title: "T"))
+    end
+  end
+
 end
