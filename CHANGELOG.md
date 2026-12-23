@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Wrap long titles and descriptions instead of cutting them off at the edge, and fit titles to the size passed with `--size`.
+- Draw characters missing from the bundled font, such as Japanese, with installed fonts.
+- Make `--font-dir` work with a directory, and use only its fonts.
+- Apply `accent` in the default template, and drop the stray separator when the author or date is missing.
+- Apply `--theme` in `batch`, rebuild when a logo, avatar, template, or Mirzam itself changes, and refuse inputs that would overwrite each other's image.
+- Report invalid sizes, accents, encodings, themes, and missing arguments without a backtrace, and warn when a batch pattern matches nothing.
+- Create the directory for `--out`.
+- Use the first Markdown heading when front matter has no title.
+- Add `--description`, `--accent`, `--date`, `--tag`, `--logo`, and `--avatar` to `render`.
+
 ## 0.1.0 - 2026-09-20
 
 - Initial release.

@@ -294,53 +294,68 @@ module Mirzam
         out.puts %w[default minimal feature]
         return 0
       when "render", "preview" then render(argv)
-      when "batch" then batch(argv)
+      when "batch" then batch(argv, err)
       end
-    rescue OptionParser::ParseError, KeyError, Error => error
+    rescue OptionParser::ParseError, SystemCallError, ArgumentError, Zaniah::Error, Error => error
       err.puts "mirzam: #{error.message}"
       1
     end
 
     def self.render(argv)
-      options = {title: nil, author: nil, logo: nil, avatar: nil, out: nil, input: nil, template: :default, theme: :dark, width: 1200, height: 630, font_dir: nil}
+      options = {out: "mirzam.png", input: nil, template: nil, **RENDERING}
+      metadata = {}
       OptionParser.new do |opts|
-        opts.on("--input PATH") { |v| options[:input] = v }
-        opts.on("--title TITLE") { |v| options[:title] = v }
-        opts.on("--author NAME") { |v| options[:author] = v }
-        opts.on("--logo PATH") { |v| options[:logo] = v }
-        opts.on("--avatar PATH") { |v| options[:avatar] = v }
-        opts.on("--out PATH") { |v| options[:out] = v }
-        opts.on("--template NAME") { |v| options[:template] = v.end_with?(".rb") ? v : v.to_sym }
-        opts.on("--theme NAME") { |v| options[:theme] = v }
-        opts.on("--size SIZE") { |v| options[:width], options[:height] = v.split("x", 2).map { |part| Integer(part, 10) } }
-        opts.on("--font-dir PATH") { |v| options[:font_dir] = v }
+        opts.banner = "Usage: mirzam render [TITLE] [options]"
+        opts.on("--input PATH", "read metadata from a Markdown or JSON file") { |v| options[:input] = v }
+        %i[title author date description accent logo avatar].each do |name|
+          opts.on("--#{name} VALUE", "set or override #{name}") { |v| metadata[name] = v }
+        end
+        opts.on("--tag TAG", "add a tag; repeat for more") { |v| metadata[:tags] = [*metadata[:tags], v] }
+        opts.on("--out PATH", "write the PNG here (default: mirzam.png)") { |v| options[:out] = v }
+        opts.on("--template NAME", "default, minimal, feature, or a Ruby file") { |v| options[:template] = v.to_sym }
+        rendering_options(opts, options)
       end.parse!(argv)
-      source = options[:input] ? Input.read(options[:input]) : Source.from(title: options[:title] || argv.fetch(0),
-        author: options[:author], logo: options[:logo], avatar: options[:avatar])
-      selected_theme = Mirzam.theme(options[:theme])
-      selected_template = source.template || options[:template]
-      png = Renderer.new(theme: selected_theme, width: options[:width], height: options[:height], font_dir: options[:font_dir])
-        .render(source, template: Templates.resolve(selected_template, theme: selected_theme))
-      File.binwrite(options[:out] || "mirzam.png", png)
+      metadata[:title] ||= argv.first if argv.first
+      raise Error, "expected --input PATH or a title" unless options[:input] || metadata[:title]
+      source = options[:input] ? Input.read(options[:input]).with(**metadata) : Source.from(metadata)
+      renderer = renderer(options)
+      template = Templates.resolve(source.template || options[:template] || :default, theme: renderer.theme)
+      png = renderer.render(source, template: template)
+      FileUtils.mkdir_p(File.dirname(options[:out]))
+      File.binwrite(options[:out], png)
       0
     end
-    private_class_method :render
 
-    def self.batch(argv)
-      options = {out_dir: "public/ogp", template: :default, force: false, theme: :dark, width: 1200, height: 630, font_dir: nil}
+    def self.batch(argv, err)
+      options = {out_dir: "public/ogp", template: :default, force: false, **RENDERING}
       OptionParser.new do |opts|
-        opts.on("--out-dir DIR") { |v| options[:out_dir] = v }
-        opts.on("--template NAME") { |v| options[:template] = v.end_with?(".rb") ? v : v.to_sym }
-        opts.on("--theme NAME") { |v| options[:theme] = v }
-        opts.on("--size SIZE") { |v| options[:width], options[:height] = v.split("x", 2).map { |part| Integer(part, 10) } }
-        opts.on("--font-dir PATH") { |v| options[:font_dir] = v }
-        opts.on("--force") { options[:force] = true }
+        opts.banner = "Usage: mirzam batch PATTERN... [options]"
+        opts.on("--out-dir DIR", "write PNGs here (default: public/ogp)") { |v| options[:out_dir] = v }
+        opts.on("--template NAME", "default, minimal, feature, or a Ruby file") { |v| options[:template] = v.to_sym }
+        opts.on("--force", "render unchanged files too") { options[:force] = true }
+        rendering_options(opts, options)
       end.parse!(argv)
-      paths = argv.flat_map { |pattern| Dir[pattern] }
-      renderer = Renderer.new(theme: Mirzam.theme(options[:theme]), width: options[:width], height: options[:height], font_dir: options[:font_dir])
-      Batch.new(renderer: renderer, template: options[:template]).render(paths, out_dir: options[:out_dir], force: options[:force])
+      raise Error, "batch requires a file or glob" if argv.empty?
+      paths = argv.flat_map do |pattern|
+        next [pattern] if File.file?(pattern)
+        Dir[pattern].tap { |matches| err.puts "mirzam: warning: no files match #{pattern}" if matches.empty? }
+      end
+      Batch.new(renderer: renderer(options), template: options[:template]).render(paths, out_dir: options[:out_dir], force: options[:force])
       0
     end
-    private_class_method :batch
+
+    RENDERING = {theme: :dark, width: 1200, height: 630, font_dir: nil}.freeze
+
+    def self.rendering_options(opts, options)
+      opts.on("--theme NAME", "dark, light, high_contrast, or a token file") { |v| options[:theme] = v }
+      opts.on("--size WIDTHxHEIGHT", /\A(\d+)x(\d+)\z/, "image size (default: 1200x630)") { |_, width, height| options.update(width: width.to_i, height: height.to_i) }
+      opts.on("--font-dir PATH", "use only the fonts in this directory") { |v| options[:font_dir] = v }
+    end
+
+    def self.renderer(options)
+      Renderer.new(theme: Mirzam.theme(options[:theme]), **options.slice(:width, :height, :font_dir))
+    end
+    private_class_method :render, :batch, :rendering_options, :renderer
+    private_constant :RENDERING
   end
 end

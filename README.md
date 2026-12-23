@@ -69,6 +69,13 @@ mirzam render \
   --out public/ogp/native-ruby.png
 ```
 
+Options set or override metadata, and the input file is optional:
+
+```bash
+mirzam render --input content/posts/native-ruby.md --accent "#4fb0c6"
+mirzam render "Release notes" --author noxdea --date 2026-09-20 --tag ruby --tag ui
+```
+
 Metadata can also come from JSON:
 
 ```bash
@@ -89,6 +96,9 @@ mirzam render --input article.json --out article.png
 | `logo` / `avatar` | no | Image paths resolved from the input directory |
 
 `accent`, `template`, `logo`, and `avatar` may also live under `ogp`.
+
+A Ruby template file runs with full access to your machine. Render only inputs
+whose `template` you trust.
 
 ## Batch builds
 

@@ -128,4 +128,47 @@ RSpec.describe Mirzam do
     expect { Mirzam::FrontMatter.parse("---\ntitle: \xff\n---\n") }.to raise_error(Mirzam::Error, /UTF-8/)
   end
 
+  it "renders from command-line metadata into a new directory" do
+    Dir.mktmpdir do |dir|
+      post, out = File.join(dir, "post.md"), File.join(dir, "new", "card.png")
+      File.write(post, "---\ntitle: From file\nauthor: file\n---\n")
+      expect(cli("render", "--input", post, "--author", "me", "--date", "2026", "--tag", "a", "--tag", "b", "--accent", "#0f0", "--out", out)).to eq([0, ""])
+      expect(File.binread(out)).to eq(Mirzam.render(title: "From file", author: "me", date: "2026", tags: %w[a b], accent: "#0f0"))
+    end
+  end
+
+  it "reports usage errors without a backtrace" do
+    [[["render"], /title/], [["batch"], /file or glob/], [["T", "--size", "600"], /--size/], [["T", "--size", "0x0"], /viewport/],
+      [["T", "--theme", "nope"], /theme: nope|theme nope/], [["--input", Dir.tmpdir], /.+/]].each do |arguments, message|
+      expect(cli(*arguments)).to match([1, a_string_matching(/\Amirzam: /).and(match(message))])
+    end
+  end
+
+  it "applies the theme in a batch and rebuilds when a referenced file changes" do
+    Dir.mktmpdir do |dir|
+      post, logo, out = File.join(dir, "post.md"), File.join(dir, "logo.png"), File.join(dir, "out")
+      File.write(post, "---\ntitle: Batch\nlogo: logo.png\n---\n")
+      File.binwrite(logo, Zaniah::PNG.encode(1, 1, "\xff\x00\x00\xff".b))
+      batch = -> { cli("batch", post, "--out-dir", out, "--theme", "light") }
+      expect(batch.call).to eq([0, ""])
+      image = File.join(out, "post.png")
+      first = File.binread(image)
+      expect(pixels(first).last.first.first).to eq(pixels(Mirzam.render(title: "x", theme: :light)).last.first.first)
+      File.binwrite(logo, Zaniah::PNG.encode(1, 1, "\x00\xff\x00\xff".b))
+      batch.call
+      expect(File.binread(image)).not_to eq(first)
+    end
+  end
+
+  it "refuses to overwrite one batch image with another and warns about empty patterns" do
+    Dir.mktmpdir do |dir|
+      %w[a b].each do |name|
+        Dir.mkdir(File.join(dir, name))
+        File.write(File.join(dir, name, "index.md"), "# #{name}")
+      end
+      out = File.join(dir, "out")
+      expect(cli("batch", File.join(dir, "*", "index.md"), "--out-dir", out)).to match([1, /would both write/])
+      expect(cli("batch", File.join(dir, "*.nope"), "--out-dir", out)).to match([0, /no files match/])
+    end
+  end
 end
