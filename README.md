@@ -33,7 +33,7 @@ supports one-off images, cached batch builds, and GitHub Actions.
 - **Deterministic PNG output** — stable rendering for repeatable builds.
 - **Responsive titles** — fit long headings into the available image area.
 - **Built-in templates** — choose `default`, `minimal`, or `feature`.
-- **Brand assets** — resolve logos and avatars relative to the source document.
+- **Brand assets** — draw background photos, SVG or raster logos, and avatars, resolved relative to the source document.
 - **Cached batches** — SHA-256 sidecars skip unchanged inputs.
 - **Theme support** — named Zaniah themes and Auva token files when Auva is installed.
 
@@ -73,6 +73,7 @@ Options set or override metadata, and the input file is optional:
 
 ```bash
 mirzam render --input content/posts/native-ruby.md --accent "#4fb0c6"
+mirzam render --input content/posts/native-ruby.md --background photos/desk.jpg
 mirzam render "Release notes" --author noxdea --date 2026-09-20 --tag ruby --tag ui
 ```
 
@@ -93,9 +94,10 @@ mirzam render --input article.json --out article.png
 | `description` | no | Supporting copy used by the `feature` template |
 | `accent` | no | Accent color |
 | `template` | no | `default`, `minimal`, `feature`, or a Ruby template file |
-| `logo` / `avatar` | no | Image paths resolved from the input directory |
+| `logo` / `avatar` | no | PNG, JPEG, GIF, or SVG paths resolved from the input directory. The avatar is drawn when both are set |
+| `background` | no | PNG, JPEG, or GIF photo that fills the image behind the text |
 
-`accent`, `template`, `logo`, and `avatar` may also live under `ogp`.
+`accent`, `template`, `logo`, `avatar`, and `background` may also live under `ogp`.
 
 A Ruby template file runs with full access to your machine. Render only inputs
 whose `template` you trust.
@@ -113,7 +115,7 @@ Mirzam writes a JSON sidecar beside each PNG and skips unchanged files. Use
 mirzam batch "content/posts/**/*.md" --out-dir public/ogp --force
 ```
 
-The sidecar covers the input, its logo, avatar, and template files, the rendering
+The sidecar covers the input, its logo, avatar, background, and template files, the rendering
 options, and the Mirzam version. PNGs take the input's file name, so two inputs
 with the same name need separate output directories.
 

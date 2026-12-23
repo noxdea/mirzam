@@ -78,6 +78,8 @@ RSpec.describe Mirzam do
     [width, height, rgba.unpack("N*").each_slice(width).to_a]
   end
 
+  def channels(pixel) = [pixel].pack("N").bytes
+
   # The bounding box of everything that differs from the background, as [left, top, right, bottom].
   def ink(png)
     _width, _height, rows = pixels(png)
@@ -157,6 +159,48 @@ RSpec.describe Mirzam do
       File.binwrite(logo, Zaniah::PNG.encode(1, 1, "\x00\xff\x00\xff".b))
       batch.call
       expect(File.binread(image)).not_to eq(first)
+    end
+  end
+
+  it "fills the image with a dimmed background and rebuilds when it changes" do
+    Dir.mktmpdir do |dir|
+      halves = ->(left, right) { Zaniah::PNG.encode(300, 90, (left.b * 150 + right.b * 150) * 90) }
+      photo = File.join(dir, "photo.png")
+      File.binwrite(photo, halves.call("\xff\x00\x00\xff", "\x00\x00\xff\xff"))
+      post, out = File.join(dir, "post.md"), File.join(dir, "out")
+      File.write(post, "---\ntitle: T\nogp:\n  background: photo.png\n---\n")
+      %w[default minimal feature].each do |template|
+        expect(cli("batch", post, "--out-dir", out, "--template", template, "--size", "200x100")).to eq([0, ""])
+        rows = pixels(File.binread(File.join(out, "post.png"))).last
+        left, right = channels(rows.first.first), channels(rows.last.last)
+        expect(left[0]).to be > left[2] + 40
+        expect(right[2]).to be > right[0] + 40
+        expect([left, right].map(&:last)).to all(eq(255))
+      end
+      first = File.binread(File.join(out, "post.png"))
+      File.binwrite(photo, halves.call("\x00\xff\x00\xff", "\x00\xff\x00\xff"))
+      cli("batch", post, "--out-dir", out, "--template", "feature", "--size", "200x100")
+      expect(File.binread(File.join(out, "post.png"))).not_to eq(first)
+      File.delete(photo)
+      expect(cli("batch", post, "--out-dir", out)).to match([1, /cannot read background .*photo\.png/])
+    end
+  end
+
+  it "scales pictures smoothly and keeps the proportions of logos" do
+    Dir.mktmpdir do |dir|
+      stripes = File.join(dir, "stripes.png")
+      File.binwrite(stripes, Zaniah::PNG.encode(1280, 256, "\xff\xff\xff\xff\x00\x00\x00\x00".b * 640 * 256))
+      logo = Mirzam::Picture.contain(stripes, 320, 40)
+      expect(logo.request_layout(nil).style.to_h).to include(width: 200, height: 40)
+      svg = File.join(dir, "logo.svg")
+      File.write(svg, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 50"><path fill="#f00" d="M0 0h200v50H0z"/></svg>')
+      image = pixels(Mirzam.render(title: "T", logo: svg)).last
+      expect(channels(image[80][74])).to eq([255, 0, 0, 255])
+      expect(channels(image[80][74 + 250])).to eq([255, 0, 0, 255])
+      expect(channels(image[80][74 + 262])).not_to eq([255, 0, 0, 255])
+      # White columns between transparent ones become half-transparent white, not gray.
+      scaled = channels(pixels(Mirzam.render(title: "T", logo: stripes)).last[90][100])
+      expect(scaled[0]).to be_between(120, 150)
     end
   end
 

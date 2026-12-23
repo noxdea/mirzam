@@ -13,7 +13,9 @@ require_relative "mirzam/version"
 
 module Mirzam
   class Error < StandardError; end
-  Source = Data.define(:title, :author, :date, :tags, :description, :accent, :template, :logo, :avatar) do
+  Source = Data.define(:title, :author, :date, :tags, :description, :accent, :template, :logo, :avatar, :background) do
+    def initialize(background: nil, **values) = super
+
     def self.from(hash)
       raise Error, "metadata must be a mapping" unless hash.is_a?(Hash)
       values = hash.transform_keys { |key| key.to_s.to_sym }
@@ -24,7 +26,8 @@ module Mirzam
         date: text(values[:date]), tags: Array(values[:tags]).map { |tag| text(tag) },
         description: text(values[:description]), accent: text(values[:accent] || ogp[:accent]),
         template: text(values[:template] || ogp[:template])&.to_sym,
-        logo: text(values[:logo] || ogp[:logo]), avatar: text(values[:avatar] || ogp[:avatar]))
+        logo: text(values[:logo] || ogp[:logo]), avatar: text(values[:avatar] || ogp[:avatar]),
+        background: text(values[:background] || ogp[:background]))
     end
 
     # Numbers and dates convert to US-ASCII strings, which Zaniah refuses to lay out.
@@ -68,7 +71,8 @@ module Mirzam
       source = File.read(path, encoding: "UTF-8").delete_prefix("\uFEFF")
       metadata = File.extname(path).downcase == ".json" ? Source.from(JSON.parse(source)) : FrontMatter.parse(source)
       base = File.dirname(File.expand_path(path))
-      metadata.with(logo: resolve_asset(metadata.logo, base), avatar: resolve_asset(metadata.avatar, base))
+      metadata.with(logo: resolve_asset(metadata.logo, base), avatar: resolve_asset(metadata.avatar, base),
+        background: resolve_asset(metadata.background, base))
     rescue Errno::ENOENT
       raise Error, "input file not found: #{path}"
     rescue JSON::ParserError => error
@@ -98,10 +102,85 @@ module Mirzam
     end
   end
 
+  # Pictures scaled to the pixels they cover. Zaniah draws the nearest pixel, which leaves
+  # photos and logos jagged.
+  module Picture
+    MAX_SAMPLES = 4
+    module_function
+
+    # Fills the size and crops what does not fit.
+    def cover(path, width, height)
+      source_width, source_height, pixels = decode(path)
+      scale = [source_width.fdiv(width), source_height.fdiv(height)].min
+      element(source_width, pixels, width, height, scale,
+        left: (source_width - width * scale) / 2, top: (source_height - height * scale) / 2)
+    end
+
+    # Fits into the size and keeps the proportions.
+    def contain(path, max_width, max_height)
+      if File.extname(path).casecmp?(".svg")
+        svg = Zaniah::SVG.open(path)
+        scale = [max_width.fdiv(svg.width), max_height.fdiv(svg.height)].min
+        return svg.style(width: svg.width * scale, height: svg.height * scale)
+      end
+      source_width, source_height, pixels = decode(path)
+      scale = [source_width.fdiv(max_width), source_height.fdiv(max_height)].max
+      element(source_width, pixels, [(source_width / scale).round, 1].max, [(source_height / scale).round, 1].max, scale)
+    end
+
+    def decode(path)
+      bytes = File.binread(path)
+      return Zaniah::JPEG.decode(bytes) if bytes.start_with?("\xFF\xD8".b)
+      return Zaniah::PNG.decode(bytes) unless bytes.start_with?("GIF8")
+      width, height, frames = Zaniah::GIF.decode(bytes)
+      [width, height, frames.first.pixels]
+    end
+
+    def element(source_width, pixels, width, height, scale, left: 0, top: 0)
+      columns = samples(width, scale, left, source_width - 1)
+      rows = Hash.new { |cache, y| cache[y] = pixels.byteslice(y * source_width * 4, source_width * 4).unpack("N*") }
+      output = samples(height, scale, top, pixels.bytesize / source_width / 4 - 1).map do |lines|
+        rows.delete_if { |y, _row| y < lines.first }
+        average(lines.map { |y| rows[y] }, columns)
+      end
+      Zaniah::Image.from_bytes(Zaniah::PNG.encode(width, height, output.join), format: :png).style(width: width, height: height)
+    end
+
+    # The source positions that each output position averages, spread over at least one source pixel.
+    def samples(length, scale, start, last)
+      count = scale < 1 ? MAX_SAMPLES : scale.ceil.clamp(1, MAX_SAMPLES)
+      Array.new(length) do |index|
+        center = start + (index + 0.5) * scale
+        Array.new(count) { |sample| (center + ((sample + 0.5) / count - 0.5) * [scale, 1].max).floor.clamp(0, last) }
+      end
+    end
+
+    # Colors count by their alpha, so that transparent pixels do not darken an edge.
+    def average(rows, columns)
+      count = rows.length * columns.first.length
+      columns.map do |xs|
+        red = green = blue = alpha = 0
+        rows.each do |row|
+          xs.each do |x|
+            pixel = row[x]
+            opacity = pixel & 255
+            alpha += opacity
+            red += (pixel >> 24) * opacity
+            green += (pixel >> 16 & 255) * opacity
+            blue += (pixel >> 8 & 255) * opacity
+          end
+        end
+        alpha.zero? ? 0 : (red / alpha) << 24 | (green / alpha) << 16 | (blue / alpha) << 8 | alpha / count
+      end.pack("N*")
+    end
+    private_class_method :decode, :element, :samples, :average
+  end
+
   module Templates
     class Default
       SIZE = [1200, 630].freeze
       PADDING = 72
+      TITLE_HEIGHT = 300
 
       def initialize(theme: Zaniah::Theme.dark, accent: nil)
         @theme = theme
@@ -110,16 +189,27 @@ module Mirzam
 
       def call(source, renderer)
         accent = source.accent ? parse_color(source.accent) : @accent
-        root = Zaniah::Div.new.flex_col.p(PADDING).gap(20).bg(@theme.colors.background)
+        root = backdrop(Zaniah::Div.new.flex_col.p(PADDING).gap(20).bg(@theme.colors.background), source, renderer)
           .child(brand(source))
           .child(Zaniah::Text.new([source.author, source.date].compact.join(" · "), size: 20, color: accent))
-          .child(title(source, renderer, 300))
+          .child(title(source, renderer, self.class::TITLE_HEIGHT))
           .child(Zaniah::Text.new(source.tags.empty? ? "" : source.tags.map { |tag| "##{tag}" }.join("  "),
             size: 18, color: @theme.colors.text_muted))
         root
       end
 
       private
+
+      # The photo keeps a quarter of its strength, so that the theme's text stays legible on it.
+      def backdrop(root, source, renderer)
+        return root unless source.background
+        # Zaniah places absolute children inside the padding.
+        frame = {position: :absolute, left: -PADDING, top: -PADDING, width: renderer.width, height: renderer.height}
+        root.child(Picture.cover(source.background, renderer.width, renderer.height).style(**frame))
+          .child(Zaniah::Div.new.style(**frame).bg(@theme.colors.background.with_alpha(0.75)))
+      rescue SystemCallError, ArgumentError => error
+        raise Error, "cannot read background #{source.background}: #{error.message}"
+      end
 
       # The height is what the title may take of a standard image; other sizes scale it.
       def title(source, renderer, height)
@@ -136,7 +226,7 @@ module Mirzam
       def brand(source)
         path = source.avatar || source.logo
         return Zaniah::Div.new.h(1) unless path && File.file?(path)
-        Zaniah::Image.new(path).style(width: 64, height: 64)
+        Picture.contain(path, 320, 64)
       rescue StandardError
         Zaniah::Div.new.h(1)
       end
@@ -144,14 +234,29 @@ module Mirzam
 
     class Minimal < Default
       def call(source, renderer)
-        Zaniah::Div.new.flex_col.justify_center.p(PADDING).bg(@theme.colors.background)
+        backdrop(Zaniah::Div.new.flex_col.justify_center.p(PADDING).bg(@theme.colors.background), source, renderer)
           .child(title(source, renderer, 420))
       end
     end
 
     class Feature < Default
+      TITLE_HEIGHT = 220
+      DESCRIPTION_SIZES = [28, 24, 20, 16].freeze
+
       def call(source, renderer)
-        super.child(Zaniah::Text.new(source.description.to_s, size: 16, color: @theme.colors.text_muted, wrap: :word))
+        return super if source.description.to_s.empty?
+        super.child(Zaniah::Text.new(source.description, size: description_size(source, renderer),
+          color: @theme.colors.text_muted, wrap: :word, kinsoku: :hanging))
+      end
+
+      private
+
+      def description_size(source, renderer)
+        return DESCRIPTION_SIZES.last unless renderer.typesetter
+        DESCRIPTION_SIZES.find do |size|
+          renderer.typesetter.layout_paragraph(source.description, width: renderer.width - PADDING * 2, size: size,
+            wrap: :word, kinsoku: :hanging).height <= renderer.height * 100 / SIZE[1]
+        end || DESCRIPTION_SIZES.last
       end
     end
 
@@ -254,7 +359,7 @@ module Mirzam
 
     # Everything that decides the pixels: the input, the files it refers to, and this version of Mirzam.
     def signature(path, source, template)
-      files = [path, template.to_s, source.logo, source.avatar].map { |file| file && File.file?(file) ? Digest::SHA256.file(file).hexdigest : file.to_s }
+      files = [path, template.to_s, source.logo, source.avatar, source.background].map { |file| file && File.file?(file) ? Digest::SHA256.file(file).hexdigest : file.to_s }
       Digest::SHA256.hexdigest([VERSION, *files, @renderer.cache_key].join("\0"))
     end
   end
@@ -277,10 +382,10 @@ module Mirzam
   end
 
   def render(title:, author: nil, date: nil, tags: [], description: nil, accent: nil, logo: nil, avatar: nil,
-    template: :default, theme: :dark, width: 1200, height: 630, font_dir: nil)
+    background: nil, template: :default, theme: :dark, width: 1200, height: 630, font_dir: nil)
     source = Source.new(title: title.to_s, author: author&.to_s, date: date&.to_s,
       tags: Array(tags).map(&:to_s), description: description&.to_s, accent: accent, template: template.to_sym,
-      logo: logo&.to_s, avatar: avatar&.to_s)
+      logo: logo&.to_s, avatar: avatar&.to_s, background: background&.to_s)
     selected_theme = theme(theme)
     Renderer.new(theme: selected_theme, width: width, height: height, font_dir: font_dir)
       .render(source, template: Templates.resolve(template, theme: selected_theme))
@@ -307,7 +412,7 @@ module Mirzam
       OptionParser.new do |opts|
         opts.banner = "Usage: mirzam render [TITLE] [options]"
         opts.on("--input PATH", "read metadata from a Markdown or JSON file") { |v| options[:input] = v }
-        %i[title author date description accent logo avatar].each do |name|
+        %i[title author date description accent logo avatar background].each do |name|
           opts.on("--#{name} VALUE", "set or override #{name}") { |v| metadata[name] = v }
         end
         opts.on("--tag TAG", "add a tag; repeat for more") { |v| metadata[:tags] = [*metadata[:tags], v] }

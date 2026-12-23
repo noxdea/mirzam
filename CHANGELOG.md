@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Draw a `background` photo behind any built-in template, cropped to the image and dimmed for legibility.
+- Keep the proportions of logos and avatars, scale them smoothly, and accept SVG files.
+- Enlarge the description of the `feature` template from 16 pixels to at most 28, as space allows.
 - Wrap long titles and descriptions instead of cutting them off at the edge, and fit titles to the size passed with `--size`.
 - Draw characters missing from the bundled font, such as Japanese, with installed fonts.
 - Make `--font-dir` work with a directory, and use only its fonts.
