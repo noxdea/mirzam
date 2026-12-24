@@ -132,7 +132,7 @@ permissions:
 
 steps:
   - uses: actions/checkout@v4
-  - uses: noxdea/mirzam@v0.1.0
+  - uses: noxdea/mirzam@v0.1.1
     with:
       pattern: "content/posts/**/*.md"
       out-dir: public/ogp

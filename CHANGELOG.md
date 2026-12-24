@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 - 2026-12-24
 
+- Require Zaniah 0.12.5, which decodes the JPEG images.
 - Draw a `background` photo behind any built-in template, cropped to the image and dimmed for legibility.
 - Keep the proportions of logos and avatars, scale them smoothly, and accept SVG files.
 - Enlarge the description of the `feature` template from 16 pixels to at most 28, as space allows.
