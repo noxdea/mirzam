@@ -89,6 +89,15 @@ RSpec.describe Mirzam do
     [columns.min, marked.first.last, columns.max, marked.last.last]
   end
 
+  it "wraps many tags and a long author inside the padding" do
+    tags = Array.new(60) { |index| "tag-number-#{index}" }
+    left, _top, right, bottom = ink(Mirzam.render(title: "Short", author: "name " * 60, tags: tags))
+    expect(left).to be >= 70
+    expect(right).to be_between(1000, 1130)
+    expect(bottom).to be <= 400
+    expect(Mirzam.render(title: "Short", tags: tags)).to eq(Mirzam.render(title: "Short", tags: tags + ["one-more"]))
+  end
+
   it "wraps long titles inside the padding at any size" do
     title = "A title that is far too long to fit on one line of an image and has to wrap several times"
     [[1200, 630], [600, 315]].each do |width, height|

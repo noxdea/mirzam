@@ -181,6 +181,8 @@ module Mirzam
       SIZE = [1200, 630].freeze
       PADDING = 72
       TITLE_HEIGHT = 300
+      TAG_SIZE = 18
+      TAG_LINES = 2
 
       def initialize(theme: Zaniah::Theme.dark, accent: nil)
         @theme = theme
@@ -191,10 +193,9 @@ module Mirzam
         accent = source.accent ? parse_color(source.accent) : @accent
         root = backdrop(Zaniah::Div.new.flex_col.p(PADDING).gap(20).bg(@theme.colors.background), source, renderer)
           .child(brand(source))
-          .child(Zaniah::Text.new([source.author, source.date].compact.join(" · "), size: 20, color: accent))
+          .child(Zaniah::Text.new([source.author, source.date].compact.join(" · "), size: 20, color: accent, wrap: :word, kinsoku: :hanging))
           .child(title(source, renderer, self.class::TITLE_HEIGHT))
-          .child(Zaniah::Text.new(source.tags.empty? ? "" : source.tags.map { |tag| "##{tag}" }.join("  "),
-            size: 18, color: @theme.colors.text_muted))
+          .child(Zaniah::Text.new(tags(source, renderer), size: TAG_SIZE, color: @theme.colors.text_muted, wrap: :word, kinsoku: :hanging))
         root
       end
 
@@ -215,6 +216,16 @@ module Mirzam
       def title(source, renderer, height)
         size = renderer.fit_size(source.title, max_width: renderer.width - PADDING * 2, max_height: renderer.height * height / SIZE[1])
         Zaniah::Text.new(source.title, size: size, color: @theme.colors.text, wrap: :word, kinsoku: :hanging)
+      end
+
+      # Whole tags on each line. Further lines would push the description off the image.
+      def tags(source, renderer)
+        lines = source.tags.map { |tag| "##{tag}" }.each_with_object([]) do |tag, rows|
+          line = [rows.last, tag].compact.join("  ")
+          fits = !renderer.typesetter || renderer.typesetter.layout_line(line, size: TAG_SIZE).width <= renderer.width - PADDING * 2
+          rows.last && fits ? rows[-1] = line : rows << tag
+        end
+        lines.first(TAG_LINES).join("\n")
       end
 
       def parse_color(value)

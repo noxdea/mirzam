@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Wrap the tags and the author instead of cutting them off at the edge. Tags that do not fit on two lines are left out.
+
 ## 0.1.1 - 2026-12-24
 
 - Require Zaniah 0.12.5, which decodes the JPEG images.
