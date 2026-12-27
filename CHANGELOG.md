@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Wrap the tags and the author instead of cutting them off at the edge. Tags that do not fit on two lines are left out.
+- Finish a batch when some inputs are invalid, and report each of them by its path and line.
 
 ## 0.1.1 - 2026-12-24
 

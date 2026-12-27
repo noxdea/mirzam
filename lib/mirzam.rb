@@ -50,8 +50,9 @@ module Mirzam
       title = heading(text[closing.end(0)..]) unless values.key?("title")
       Source.from(title ? values.merge("title" => title) : values)
     rescue Psych::Exception => error
-      line = error.respond_to?(:line) ? error.line : nil
-      raise Error, "invalid front matter#{line ? " at line #{line}" : ""}: #{error.message}"
+      raise Error, "invalid front matter: #{error.message}" unless error.is_a?(Psych::SyntaxError)
+      # The header starts on the second line of the file.
+      raise Error, "invalid front matter at line #{error.line + 1}: #{[error.problem, error.context].compact.join(" ")}"
     end
 
     def read(path)
@@ -353,7 +354,8 @@ module Mirzam
         raise Error, "#{sources.join(" and ")} would both write #{destination}; use separate output directories" if sources.length > 1
       end
       FileUtils.mkdir_p(out_dir)
-      destinations.filter_map do |destination, (path)|
+      failures = []
+      written = destinations.filter_map do |destination, (path)|
         source = Input.read(path)
         template = source.template || @template
         signature = signature(path, source, template)
@@ -363,7 +365,12 @@ module Mirzam
         File.binwrite(destination, png)
         File.write(state_path, "{\"sha256\":\"#{signature}\"}\n")
         destination
+      rescue Error, Zaniah::Error, ArgumentError, SystemCallError => error
+        failures << "#{path}: #{error.message}"
+        nil
       end
+      raise Error, failures.join("\nmirzam: ") if failures.any?
+      written
     end
 
     private

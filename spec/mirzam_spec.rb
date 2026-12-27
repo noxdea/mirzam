@@ -213,6 +213,19 @@ RSpec.describe Mirzam do
     end
   end
 
+  it "renders the other images of a batch and names the inputs that failed" do
+    Dir.mktmpdir do |dir|
+      {"a" => "title: \"x", "b" => "title: B", "c" => "title: C\naccent: nope", "d" => "title: D"}.each do |name, header|
+        File.write(File.join(dir, "#{name}.md"), "---\n#{header}\n---\n")
+      end
+      out = File.join(dir, "out")
+      code, message = cli("batch", File.join(dir, "*.md"), "--out-dir", out, "--size", "200x100")
+      expect(code).to eq(1)
+      expect(message.lines).to match([/\Amirzam: .*a\.md: invalid front matter at line [23]: found unexpected/, /\Amirzam: .*c\.md: invalid accent "nope"/])
+      expect(Dir.children(out).grep(/png\z/).sort).to eq(%w[b.png d.png])
+    end
+  end
+
   it "refuses to overwrite one batch image with another and warns about empty patterns" do
     Dir.mktmpdir do |dir|
       %w[a b].each do |name|
