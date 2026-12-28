@@ -237,10 +237,10 @@ module Mirzam
 
       def brand(source)
         path = source.avatar || source.logo
-        return Zaniah::Div.new.h(1) unless path && File.file?(path)
+        return Zaniah::Div.new.h(1) if path.to_s.empty?
         Picture.contain(path, 320, 64)
-      rescue StandardError
-        Zaniah::Div.new.h(1)
+      rescue SystemCallError, ArgumentError, Zaniah::Error => error
+        raise Error, "cannot read #{source.avatar ? "avatar" : "logo"} #{path}: #{error.message}"
       end
     end
 

@@ -195,6 +195,17 @@ RSpec.describe Mirzam do
     end
   end
 
+  it "reports a logo or an avatar that it cannot read" do
+    Dir.mktmpdir do |dir|
+      expect { Mirzam.render(title: "T", logo: File.join(dir, "none.png")) }.to raise_error(Mirzam::Error, /cannot read logo .*none\.png/)
+      { "a.png" => "text", "a.jpg" => "text", "a.gif" => "GIF89a", "a.svg" => "<svg", "b.svg" => "text", "a.txt" => "text" }.each do |name, content|
+        File.binwrite(File.join(dir, name), content)
+        expect { Mirzam.render(title: "T", logo: "none.png", avatar: File.join(dir, name)) }.to raise_error(Mirzam::Error, /cannot read avatar .*#{name}/), name
+      end
+      expect(Mirzam.render(title: "T", logo: "")).to eq(Mirzam.render(title: "T"))
+    end
+  end
+
   it "scales pictures smoothly and keeps the proportions of logos" do
     Dir.mktmpdir do |dir|
       stripes = File.join(dir, "stripes.png")

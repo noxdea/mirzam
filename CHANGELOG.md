@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Report a logo or an avatar that is missing or cannot be decoded. The image was written without it.
+
 ## 0.1.2 - 2026-12-28
 
 - Wrap the tags and the author instead of cutting them off at the edge. Tags that do not fit on two lines are left out.

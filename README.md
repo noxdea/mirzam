@@ -94,7 +94,7 @@ mirzam render --input article.json --out article.png
 | `description` | no | Supporting copy used by the `feature` template |
 | `accent` | no | Accent color |
 | `template` | no | `default`, `minimal`, `feature`, or a Ruby template file |
-| `logo` / `avatar` | no | PNG, JPEG, GIF, or SVG paths resolved from the input directory. The avatar is drawn when both are set |
+| `logo` / `avatar` | no | PNG, JPEG, GIF, or SVG paths resolved from the input directory. The avatar is drawn when both are set, and a file that cannot be read is an error |
 | `background` | no | PNG, JPEG, or GIF photo that fills the image behind the text |
 
 `accent`, `template`, `logo`, `avatar`, and `background` may also live under `ogp`.
