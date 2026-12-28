@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.2 - 2026-12-28
 
 - Wrap the tags and the author instead of cutting them off at the edge. Tags that do not fit on two lines are left out.
 - Finish a batch when some inputs are invalid, and report each of them by its path and line.
