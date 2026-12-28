@@ -248,4 +248,62 @@ RSpec.describe Mirzam do
       expect(cli("batch", File.join(dir, "*.nope"), "--out-dir", out)).to match([0, /no files match/])
     end
   end
+
+  it "skips images that are up to date unless forced" do
+    Dir.mktmpdir do |dir|
+      post, out = File.join(dir, "post.md"), File.join(dir, "out")
+      image, state = File.join(out, "post.png"), File.join(out, "post.png.json")
+      File.write(post, "# Post")
+      batch = Mirzam::Batch.new(renderer: Mirzam::Renderer.new(width: 200, height: 100))
+      render = ->(**options) { batch.render([post], out_dir: out, **options) }
+      expect(render.call).to eq([image])
+      expect(render.call).to eq([])
+      expect(render.call(force: true)).to eq([image])
+      [image, state].each do |file|
+        File.delete(file)
+        expect(render.call).to eq([image])
+      end
+      File.binwrite(image, "mine")
+      expect(cli("batch", post, "--out-dir", out, "--size", "200x100")).to eq([0, ""])
+      expect(File.binread(image)).to eq("mine")
+      expect(cli("batch", post, "--out-dir", out, "--size", "200x100", "--force")).to eq([0, ""])
+      expect(File.binread(image)).to start_with("\x89PNG".b)
+      expect(Mirzam::Batch.new(renderer: Mirzam::Renderer.new(width: 220, height: 100)).render([post], out_dir: out)).to eq([image])
+    end
+  end
+
+  it "lists the templates and draws with a template file" do
+    out = StringIO.new
+    expect(Mirzam::CLI.run(["templates"], out: out)).to eq(0)
+    expect(out.string.split).to eq(%w[default minimal feature])
+    Dir.mktmpdir do |dir|
+      template, image = File.join(dir, "template.rb"), File.join(dir, "card.png")
+      File.write(template, "->(source, renderer) { Zaniah::Div.new.w(renderer.width).h(renderer.height).bg(Zaniah::Color.parse(source.title)) }")
+      expect(cli("#00ff00", "--template", template, "--out", image, "--size", "20x10")).to eq([0, ""])
+      expect(pixels(File.binread(image))).to eq([20, 10, Array.new(10) { Array.new(20, 0x00ff00ff) }])
+      File.write(template, "42")
+      expect(cli("T", "--template", template, "--out", image)).to match([1, /must return a callable/])
+      expect(cli("T", "--template", "nope", "--out", image)).to match([1, /unknown template: nope/])
+    end
+  end
+
+  it "adds a description that fits to the feature template" do
+    options = {title: "T", template: :feature}
+    plain = Mirzam.render(**options)
+    expect(plain).to eq(Mirzam.render(title: "T"))
+    expect(Mirzam.render(title: "T", description: "words")).to eq(plain)
+    _left, _top, _right, bottom = ink(plain)
+    short, long = ["words", "many words " * 60].map { |text| ink(Mirzam.render(**options, description: text)) }
+    expect(short.last).to be > bottom
+    expect(long.last).to be_between(short.last + 40, 630 - 72)
+    expect(long[2]).to be_between(1000, 1130)
+  end
+
+  it "rejects front matter that is open, no mapping, or holds other objects" do
+    {"---\ntitle: T" => /not closed/, "---\n- a\n---\n" => /must be a mapping/, "---\ntitle: !ruby/object:Object {}\n---\n" => /invalid front matter: /,
+     "---\na: &a T\ntitle: *a\n---\n" => /invalid front matter: /, "---\na: 1\nb: [\n---\n" => /at line [345]/}.each do |text, message|
+      expect { Mirzam::FrontMatter.parse(text) }.to raise_error(Mirzam::Error, message)
+    end
+    expect(Mirzam::FrontMatter.parse("---\ntitle: T\nogp: {template: minimal, accent: red}\n---\n").to_h).to include(template: :minimal, accent: "red")
+  end
 end
