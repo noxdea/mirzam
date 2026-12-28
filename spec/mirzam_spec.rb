@@ -149,8 +149,8 @@ RSpec.describe Mirzam do
   end
 
   it "reports usage errors without a backtrace" do
-    [[["render"], /title/], [["batch"], /file or glob/], [["T", "--size", "600"], /--size/], [["T", "--size", "0x0"], /viewport/],
-      [["T", "--theme", "nope"], /theme: nope|theme nope/], [["--input", Dir.tmpdir], /.+/]].each do |arguments, message|
+    [[["render"], /expected --input PATH or a title/], [["batch"], /file or glob/], [["T", "--size", "600"], /--size/], [["T", "--size", "0x0"], /viewport/],
+      [["T", "--theme", "nope"], /theme: nope|theme nope(?!.*uninitialized)/], [["--input", Dir.tmpdir], /.+/]].each do |arguments, message|
       expect(cli(*arguments)).to match([1, a_string_matching(/\Amirzam: /).and(match(message))])
     end
   end
@@ -305,5 +305,122 @@ RSpec.describe Mirzam do
       expect { Mirzam::FrontMatter.parse(text) }.to raise_error(Mirzam::Error, message)
     end
     expect(Mirzam::FrontMatter.parse("---\ntitle: T\nogp: {template: minimal, accent: red}\n---\n").to_h).to include(template: :minimal, accent: "red")
+  end
+
+  # Draws one element alone, as [width, height, rows of pixels].
+  def draw(width, height, &block)
+    pixels(Mirzam::Renderer.new(width: width, height: height).render(nil, template: ->(_source, _renderer) { block.call }))
+  end
+
+  def picture(dir, width, height)
+    File.join(dir, "picture-#{width}x#{height}.png").tap do |path|
+      File.binwrite(path, Zaniah::PNG.encode(width, height, Array.new(height) { |y| Array.new(width) { |x| yield(x, y) } }.flatten.pack("N*")))
+    end
+  end
+
+  it "averages the pixels that each output pixel covers" do
+    Dir.mktmpdir do |dir|
+      color = ->(x, y) { (x * 20 + 3) << 24 | (y * 30 + 5) << 16 | (x * 7 + y * 11) << 8 | 255 }
+      cover = ->(path, width, height) { draw(width, height) { Mirzam::Picture.cover(path, width, height) } }
+      expect(cover.call(picture(dir, 3, 2, &color), 3, 2)).to eq([3, 2, Array.new(2) { |y| Array.new(3) { |x| color[x, y] } }])
+      expect(cover.call(picture(dir, 9, 6, &color), 3, 2)).to eq([3, 2, Array.new(2) { |y| Array.new(3) { |x| color[x * 3 + 1, y * 3 + 1] } }])
+      stripe = picture(dir, 3, 3) { |x, y| x == 2 && y == 2 ? 0xffffffff : 0xff }
+      expect(cover.call(stripe, 1, 1).last).to eq([[0x1c1c1cff]])
+      # What does not fit is cut off on both sides.
+      expect(cover.call(picture(dir, 12, 4, &color), 2, 2).last.map { |row| row.map { |pixel| channels(pixel)[0] } }).to eq([[93, 133]] * 2)
+      expect(cover.call(picture(dir, 4, 8, &color), 2, 2).last.map { |row| channels(row[0])[1] }).to eq([80, 140])
+      # Enlarged pictures blend neighbours, and the edges stay what they are.
+      wide = cover.call(picture(dir, 2, 1) { |x, _y| x.zero? ? 0x000000ff : 0xc86428ff }, 4, 2).last
+      expect(wide).to eq([[0x000000ff, 0x32190aff, 0x964b1eff, 0xc86428ff]] * 2)
+      tall = cover.call(picture(dir, 1, 3) { |_x, y| [0x000000ff, 0x646464ff, 0xc8c8c8ff][y] }, 2, 6).last
+      expect(tall.map { |row| channels(row.first).first }).to eq([0, 25, 75, 125, 175, 200])
+    end
+  end
+
+  it "keeps a transparent area transparent and a thin picture visible" do
+    Dir.mktmpdir do |dir|
+      clear = picture(dir, 4, 4) { 0xffffff00 }
+      expect(draw(4, 4) { Mirzam::Picture.cover(clear, 4, 4) }).to eq(draw(4, 4) { Zaniah::Div.new })
+      sizes = [[900, 1], [1, 900]].map do |width, height|
+        Mirzam::Picture.contain(picture(dir, width, height) { 255 }, 90, 90).request_layout(nil).style.to_h.values_at(:width, :height)
+      end
+      expect(sizes).to eq([[90, 1], [1, 90]])
+    end
+  end
+
+  it "reads JPEG and GIF pictures" do
+    Dir.mktmpdir do |dir|
+      table = "#{"\x01"}#{"\0" * 16}".b
+      jpeg = "\xFF\xD8\xFF\xDB\0\x43\0".b + "\x01" * 64 + "\xFF\xC0\0\x0B\x08\0\x08\0\x08\x01\x01\x11\0".b +
+        "\xFF\xC4\0\x14\0".b + table + "\xFF\xC4\0\x14\x10".b + table + "\xFF\xDA\0\x08\x01\x01\0\0\x3F\0\x3F\xFF\xD9".b
+      gif = "GIF89a\x01\0\x01\0\x80\0\0\xFF\0\0\0\0\0,\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0;".b
+      { "a.jpg" => [jpeg, 0x808080ff], "a.gif" => [gif, 0xff0000ff] }.each do |name, (bytes, color)|
+        path = File.join(dir, name)
+        File.binwrite(path, bytes)
+        expect(draw(1, 1) { Mirzam::Picture.cover(path, 1, 1) }).to eq([1, 1, [[color]]]), name
+      end
+    end
+  end
+
+  it "fills two lines with whole tags" do
+    short = ink(Mirzam.render(title: "I", tags: %w[I] * 60))
+    _left, _top, right, bottom = ink(Mirzam.render(title: "I", tags: %w[I] * 300))
+    expect(right).to be_between(1100, 1128)
+    expect(bottom).to eq(short.last)
+  end
+
+  it "draws a description as large as its space allows" do
+    plain = Mirzam.render(title: "I", template: :feature)
+    typesetter = Mirzam::Renderer.new.typesetter
+    words = ->(count) { (["H"] * count).join(" ") }
+    # The height of the first letter below the tags.
+    letter = lambda do |count|
+      rows = pixels(Mirzam.render(title: "I", template: :feature, description: words.call(count))).last.drop(ink(plain).last + 1)
+      rows.map(&:uniq).drop_while { |row| row.length == 1 }.take_while { |row| row.length > 1 }.length
+    end
+    fits = (1..).find { |count| typesetter.layout_paragraph(words.call(count), width: 1056, size: 28, wrap: :word, kinsoku: :hanging).height > 100 } - 1
+    expect(letter.call(fits)).to eq(letter.call(1))
+    expect(letter.call(fits + 1)).to be < letter.call(1)
+    expect(letter.call(fits * 10)).to be < letter.call(fits + 1)
+  end
+
+  it "uses the smallest title without fonts to measure" do
+    expect(Mirzam::Sizing.fit_size("title", max_width: 100, max_height: 100)).to eq(20)
+  end
+
+  it "accepts a theme object" do
+    expect(Mirzam.render(title: "T", theme: Zaniah::Theme.light)).to eq(Mirzam.render(title: "T", theme: :light))
+  end
+
+  it "names the line of an error in front matter and in a template file" do
+    expect { Mirzam::FrontMatter.parse("---\na: b: c\n---\n") }.to raise_error(Mirzam::Error, /at line 2: /)
+    Dir.mktmpdir do |dir|
+      template = File.join(dir, "template.rb")
+      File.write(template, "\n->(_source, _renderer) { raise ArgumentError, \"line \#{__LINE__}\" }")
+      expect(cli("T", "--template", template)).to eq([1, "mirzam: line 2\n"])
+      expect(cli("T", "--template", File.join(dir, "none.rb"))).to match([1, /unknown template: .*none\.rb/])
+    end
+  end
+
+  it "reads a batch input whose name looks like a pattern" do
+    Dir.mktmpdir do |dir|
+      File.write(File.join(dir, "post[1].md"), "# Post")
+      expect(cli("batch", File.join(dir, "post[1].md"), "--out-dir", dir, "--size", "200x100")).to eq([0, ""])
+      expect(File).to exist(File.join(dir, "post[1].png"))
+    end
+  end
+
+  it "shows how to use each command" do
+    { "render" => /\AUsage: mirzam render \[TITLE\]/, "batch" => /\AUsage: mirzam batch PATTERN/ }.each do |command, usage|
+      expect { expect { cli(command, "--help") }.to raise_error(SystemExit) }.to output(usage).to_stdout
+    end
+  end
+
+  it "gives the theme to the components of a template" do
+    require "zaniah/ui"
+    component = Class.new(Zaniah::UI::Component) { def build(cx) = Zaniah::Div.new.w(2).h(1).bg(cx.theme.colors.background) }
+    theme = Zaniah::Theme.light.with(colors: Zaniah::Theme.light.colors.with(background: Zaniah::Color.parse("#123456")))
+    image = Mirzam::Renderer.new(theme: theme, width: 2, height: 1).render(nil, template: ->(*) { component.new })
+    expect(pixels(image).last).to eq([[0x123456ff] * 2])
   end
 end
